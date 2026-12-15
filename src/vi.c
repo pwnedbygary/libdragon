@@ -713,7 +713,17 @@ void vi_wait_vblank(void)
             // To support operating the VI with interrupts disabled, manually call
             // our vblank handler here
             uint32_t c0_status = C0_STATUS();
-            if ((c0_status & C0_STATUS_IE) == 0 || ((c0_status & (C0_STATUS_EXL|C0_STATUS_ERL)) != 0)) {
+            // A JIT (or anything else that services interrupts only at its own
+            // interrupt points) can leave the VI interrupt pending right after the
+            // spin above exits: there is no interrupt-service point between leaving
+            // the loop and the check below, so a configuration still pending at
+            // vblank would trip the assert. Apply the handler manually in that case
+            // as well. The apply is idempotent per vblank: __vblank_interrupt()
+            // clears cfg_pending while applying it, so the real delivery that
+            // follows - or a second call within the same vblank - finds nothing
+            // left to apply.
+            bool vi_irq_pending = (*MI_INTERRUPT & MI_INTERRUPT_VI) != 0 && (*MI_MASK & MI_MASK_VI) != 0;
+            if ((c0_status & C0_STATUS_IE) == 0 || (c0_status & (C0_STATUS_EXL|C0_STATUS_ERL)) != 0 || vi_irq_pending) {
                 __vblank_interrupt(NULL);
             }
 
